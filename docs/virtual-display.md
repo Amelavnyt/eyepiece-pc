@@ -55,4 +55,11 @@ Windows 11, RTX 3090, Parsec VDD 0.45, main monitor 5120x1440 at 240 Hz, `--anim
 | 1920x1080 100 Hz (registered) | unlimited | 163.6 fps | 5.5 / 8.5 / 9.6 ms |
 | 1920x1080 144 Hz (preset) | unlimited | 100.0 fps | 7.6 / 24.7 / 50.5 ms |
 
-The display came up in 0.7–2.1 s, five starts in a row. Not yet run with the goggles (encode, USB, panel).
+The display came up in 0.7–2.1 s, five starts in a row.
+
+With the goggles (DJI Goggles 3, tinkerglass 0.5.0, NVENC H.264), a drone simulator (Unreal Engine,
+windowed fullscreen) on the virtual display, GPU at 99 %: 100 fps captured, sent and shown, none skipped
+or dropped; capture to shown p50 15.5 ms, p95 22 ms (encode 4.4 ms, goggles decode 3.2 ms), five 2 s
+samples. The same simulator on the 5120x1440 main monitor at up to 240 fps left the encoder waiting
+for the GPU (31 ms per frame): the stream fell to about 25 fps at 80 ms. Keep the game on the
+virtual display only.
