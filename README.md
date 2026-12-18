@@ -22,6 +22,8 @@ web UI's RPC.
 
 - Low-latency capture from KMS, PipeWire, X11, DXGI (Windows) or ScreenCaptureKit (macOS), paced to the display
   refresh; about 13–14 ms capture-to-shown with KMS and NVENC.
+- Windows: the goggles as a second screen. A virtual 1920x1080 monitor at 100 Hz exists while streaming and is
+  shown on the goggles pixel for pixel ([virtual display](docs/virtual-display.md), Parsec Virtual Display Driver).
 - Full-panel video or a movable picture-in-picture pane, with colour-key or source-alpha transparency and live
   GUI and pane opacity.
 - Head tracking into games through opentrack (Windows, and Linux through Wine/Proton).

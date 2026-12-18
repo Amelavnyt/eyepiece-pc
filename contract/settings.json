@@ -8,7 +8,7 @@
     {"name":"stop_bridge","group":"Transport","description":"Stop bridge on quit","type":"boolean","default":false},
     {"name":"reconnect","group":"Transport","description":"Reconnect after disconnect","type":"boolean","default":false},
     {"name":"no_connect","group":"Transport","description":"Encode without connecting","type":"boolean","default":false},
-    {"name":"source","group":"Source","description":"Capture source","type":"choice","default":"kms","platform_defaults":{"macos":"screencapturekit","windows":"dxgi"},"choices":["kms","pipewire","x11","dxgi","screencapturekit","test","file"]},
+    {"name":"source","group":"Source","description":"Capture source","type":"choice","default":"kms","platform_defaults":{"macos":"screencapturekit","windows":"virtual"},"choices":["kms","pipewire","x11","dxgi","virtual","screencapturekit","test","file"]},
     {"name":"kms_device","group":"Source","description":"KMS device","type":"string","default":"/dev/dri/card0"},
     {"name":"kms_plane","group":"Source","description":"KMS plane","type":"integer","default":0,"min":0,"max":4294967295},
     {"name":"output","group":"Source","description":"KMS output","type":"optional_string","default":null},

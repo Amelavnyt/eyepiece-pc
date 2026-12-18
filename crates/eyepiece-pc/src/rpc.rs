@@ -226,7 +226,7 @@ fn source_supported(source: &str) -> bool {
         "kms" => cfg!(target_os = "linux"),
         "pipewire" => cfg!(all(target_os = "linux", feature = "pipewire")),
         "x11" => cfg!(all(target_os = "linux", feature = "x11")),
-        "dxgi" => cfg!(windows),
+        "dxgi" | "virtual" => cfg!(windows),
         "screencapturekit" => cfg!(target_os = "macos"),
         "test" | "file" => true,
         _ => false,
@@ -332,7 +332,8 @@ fn setting_visible(
                 "lavfi" => source == "test",
                 "restore_token" => source == "pipewire",
                 "display_id" => source == "screencapturekit",
-                "dxgi" | "dxgi_cursor" => source == "dxgi",
+                "dxgi" => source == "dxgi",
+                "dxgi_cursor" => matches!(source, "dxgi" | "virtual"),
                 _ => false,
             }
         }

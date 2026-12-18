@@ -17,6 +17,8 @@ pub mod portal;
 pub mod x11;
 #[cfg(windows)]
 pub mod dxgi;
+#[cfg(windows)]
+pub mod vdd;
 #[cfg(target_os = "macos")]
 pub mod screencapturekit;
 
