@@ -5,6 +5,8 @@
 //!
 //!     cargo run --release -p eyepiece-capture --example virtual-display -- [--animate] [seconds] [hz] [capture fps]
 //!     cargo run --release -p eyepiece-capture --example virtual-display -- --setup [hz]   (administrator)
+//!     cargo run --release -p eyepiece-capture --example virtual-display -- --present X Y W H SECONDS
+//!         (only the animated window, e.g. on the display a running eyepiece-pc plugged in)
 
 #[cfg(windows)]
 fn main() {
@@ -20,6 +22,24 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        return;
+    }
+    if args.first().map(String::as_str) == Some("--present") {
+        let n: Vec<f64> = args[1..].iter().map(|s| s.parse().expect("--present X Y W H SECONDS")).collect();
+        let [x, y, w, h, secs] = n[..] else { panic!("--present X Y W H SECONDS") };
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let timer = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            })
+        };
+        match present::run(x as i32, y as i32, w as u32, h as u32, &stop) {
+            Ok((n, secs)) => println!("presenter: {n} presents in {secs:.1} s = {:.1} per second", n as f64 / secs),
+            Err(e) => println!("presenter: {e}"),
+        }
+        let _ = timer.join();
         return;
     }
     let animate = args.iter().any(|a| a == "--animate");
