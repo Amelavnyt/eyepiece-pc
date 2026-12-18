@@ -35,6 +35,9 @@ pub enum SourceKind {
     PipeWire { restore_token_file: Option<PathBuf>, cursor: bool },
     #[cfg(windows)]
     Dxgi { adapter: u32, output: u32, cursor: eyepiece_capture::cursor::CursorMode },
+    /// a virtual monitor (Parsec VDD) at the panel size and `hz`, there while the session runs
+    #[cfg(windows)]
+    Virtual { hz: u32, cursor: eyepiece_capture::cursor::CursorMode },
     #[cfg(target_os = "macos")]
     ScreenCaptureKit { display_id: Option<u32>, cursor: bool },
     Test { lavfi: Option<String> },
@@ -243,6 +246,12 @@ fn make_source(cfg: &Config, _encoder_family: encoder::Family) -> Result<Box<dyn
         SourceKind::Dxgi { adapter, output, cursor } => {
             let d = eyepiece_capture::dxgi::DxgiCapture::open(*adapter, *output, fps, *cursor)?;
             Box::new(eyepiece_av::CaptureSource::new(Box::new(d), ""))
+        }
+        #[cfg(windows)]
+        SourceKind::Virtual { hz, cursor } => {
+            crate::virtual_display::ensure_mode(*hz)?;
+            let v = eyepiece_capture::vdd::VirtualCapture::open(PANEL_W, PANEL_H, *hz, fps, *cursor)?;
+            Box::new(eyepiece_av::CaptureSource::new(Box::new(v), ""))
         }
         #[cfg(target_os = "macos")]
         SourceKind::ScreenCaptureKit { display_id, cursor } => {

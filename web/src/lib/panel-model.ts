@@ -49,6 +49,7 @@ export const choiceLabels: Record<string, Record<string, string>> = {
     pipewire: "PipeWire",
     x11: "X11",
     dxgi: "Windows DXGI",
+    virtual: "Virtual Second Screen (Windows)",
     screencapturekit: "macOS ScreenCaptureKit",
     test: "Test Pattern",
     file: "Video File",

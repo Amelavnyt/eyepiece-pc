@@ -54,7 +54,8 @@ running, eyepiece-pc stops with a message saying so.
 
 By default the stream is 1920x1080, the goggles' panel size: they have no display scaler.
 Every source is scaled to fit on the PC and letterboxed with black bars (`--no-letterbox`
-stretches instead). A [picture-in-picture pane](pip-and-transparency.md) is encoded at its own size.
+stretches instead). On Windows the default `virtual` source is a monitor of the panel's size, so nothing is
+scaled ([the goggles as a second screen](virtual-display.md)). A [picture-in-picture pane](pip-and-transparency.md) is encoded at its own size.
 
 Mouse pointer (Windows, DXGI): the captured frames carry no hardware cursor, so eyepiece-pc draws it from
 the pointer position and shape Desktop Duplication reports (monochrome, colour and masked-colour shapes).

@@ -6,7 +6,7 @@ export const settingsHelp: Record<string, string> = {
   stop_bridge: "Ask the bridge to exit when the session stops.",
   reconnect: "Keep trying to reconnect after the bridge disconnects.",
   no_connect: "Encode without connecting to a bridge, for benchmarks or stream dumps.",
-  source: "Choose the screen capture backend, a test pattern, or a video file.",
+  source: "Choose the screen capture backend, a test pattern, or a video file. Virtual Second Screen (Windows) adds a 1920x1080 monitor at the frame rate while streaming, so the goggles work as a second screen pixel for pixel; it needs the Parsec Virtual Display Driver.",
   kms_device: "Linux DRM device for the GPU driving the display.",
   kms_plane: "KMS plane ID; 0 selects the primary plane of the chosen output.",
   output: "KMS connector name, such as eDP-1 or DP-2; leave empty for the first active screen.",

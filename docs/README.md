@@ -10,6 +10,7 @@ Start with the [project README](../README.md) for an overview.
 |---|---|
 | [Installation](install.md) | Releases, requirements, Linux KMS capture permissions |
 | [Command-line usage](usage.md) | Starting a stream, resolution, statistics, options |
+| [The goggles as a second screen](virtual-display.md) | Windows: a virtual 100 Hz monitor shown unscaled |
 | [Picture in picture and transparency](pip-and-transparency.md) | GFX1 pane, colour key, GUI and pane opacity |
 | [Head tracking into games](head-tracking.md) | opentrack output, Wine/Proton, Linux games |
 | [Transports and USB bulk](transports.md) | tinkerglass's video interface and `adb forward` |

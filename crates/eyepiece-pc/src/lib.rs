@@ -9,6 +9,8 @@ pub mod goggles;
 pub mod preview;
 pub mod rpc;
 pub mod session;
+#[cfg(windows)]
+pub mod virtual_display;
 #[cfg(feature = "tray")]
 mod tray;
 

@@ -66,8 +66,9 @@ pub struct Args {
     pub no_connect: bool,
 
     // ---- source ----
-    /// kms | pipewire | x11 | test | file | dxgi | screencapturekit (macOS)
-    #[arg(long, default_value = if cfg!(target_os = "macos") { "screencapturekit" } else if cfg!(windows) { "dxgi" } else { "kms" })]
+    /// kms | pipewire | x11 | test | file | dxgi | virtual (Windows: a virtual second monitor
+    /// shown on the goggles) | screencapturekit (macOS)
+    #[arg(long, default_value = if cfg!(target_os = "macos") { "screencapturekit" } else if cfg!(windows) { "virtual" } else { "kms" })]
     pub source: String,
     /// kms: DRM device (the GPU driving the displays)
     #[arg(long, default_value = "/dev/dri/card0")]
@@ -106,7 +107,13 @@ pub struct Args {
     /// dxgi: adapter,output index
     #[arg(long, default_value = "0,0")]
     pub dxgi: String,
-    /// dxgi: draw the mouse pointer into the stream: auto (only when the captured image lacks it,
+    /// virtual: register the virtual display's 1920x1080 mode at --fps Hz with its driver
+    /// (Parsec VDD; needs administrator, once), then exit. A start without it asks Windows for
+    /// administrator rights when the mode is missing
+    #[arg(long)]
+    #[serde(skip)]
+    pub virtual_display_setup: bool,
+    /// dxgi / virtual: draw the mouse pointer into the stream: auto (only when the captured image lacks it,
     /// e.g. a hardware cursor) | on | off
     #[arg(long, default_value = "auto", value_parser = ["auto", "on", "off"])]
     pub dxgi_cursor: String,
@@ -476,11 +483,13 @@ pub(crate) fn build_source(a: &Args) -> Result<SourceKind, String> {
             let (adapter, output) = parse_dxgi(&a.dxgi)?;
             SourceKind::Dxgi { adapter, output, cursor: a.dxgi_cursor.parse()? }
         }
+        #[cfg(windows)]
+        "virtual" => SourceKind::Virtual { hz: a.fps, cursor: a.dxgi_cursor.parse()? },
         #[cfg(target_os = "macos")]
         "screencapturekit" | "sck" => SourceKind::ScreenCaptureKit { display_id: a.display_id, cursor: a.cursor },
         "test" => SourceKind::Test { lavfi: a.lavfi.clone() },
         "file" => SourceKind::File { path: a.input.clone().ok_or("--source file needs --input FILE")? },
-        s => return Err(format!("source {s} not available in this build (kms|pipewire|x11|test|file|dxgi|screencapturekit; pipewire needs --features pipewire)")),
+        s => return Err(format!("source {s} not available in this build (kms|pipewire|x11|test|file|dxgi|virtual|screencapturekit; pipewire needs --features pipewire)")),
     })
 }
 
@@ -514,6 +523,19 @@ pub fn main() {
                     crate::desktop::error_box(&e.to_string());
                 }
                 eprintln!("[eyepiece-pc] {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(windows)]
+    if a.virtual_display_setup {
+        match crate::virtual_display::setup(a.fps) {
+            Ok(()) => {
+                eprintln!("[eyepiece-pc] virtual display: 1920x1080 at {} Hz registered", a.fps);
+                return;
+            }
+            Err(e) => {
+                eprintln!("[eyepiece-pc] virtual display: {e}");
                 std::process::exit(1);
             }
         }
