@@ -18,6 +18,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::core::{GUID, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -171,28 +172,133 @@ impl Device {
     }
 }
 
-/// GDI names ("\\.\DISPLAY5") of the displays the Parsec driver drives now.
-fn parsec_displays() -> Vec<String> {
-    let mut out = Vec::new();
+/// A display path's target: the adapter and the target (monitor connector) on it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Target {
+    adapter: (u32, i32),
+    id: u32,
+}
+
+fn luid(l: LUID) -> (u32, i32) {
+    (l.LowPart, l.HighPart)
+}
+
+/// Every display path Windows knows (active or not), with the mode table its indices refer to.
+fn display_config() -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), String> {
     unsafe {
-        for a in 0.. {
-            let mut adapter = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
-            if !EnumDisplayDevicesW(PCWSTR::null(), a, &mut adapter, 0).as_bool() {
-                break;
+        for _ in 0..4 {
+            let (mut np, mut nm) = (0u32, 0u32);
+            let r = GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &mut np, &mut nm);
+            if r != ERROR_SUCCESS {
+                return Err(format!("GetDisplayConfigBufferSizes: {}", r.to_hresult().message()));
             }
-            for m in 0.. {
-                let mut monitor = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
-                if !EnumDisplayDevicesW(PCWSTR(adapter.DeviceName.as_ptr()), m, &mut monitor, 0).as_bool() {
-                    break;
-                }
-                if from_wide(&monitor.DeviceID).to_ascii_uppercase().contains(MONITOR_ID) {
-                    out.push(from_wide(&adapter.DeviceName));
-                    break;
-                }
+            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+            let r = QueryDisplayConfig(QDC_ALL_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None);
+            if r == ERROR_INSUFFICIENT_BUFFER {
+                continue; // a display came or went between the two calls
             }
+            if r != ERROR_SUCCESS {
+                return Err(format!("QueryDisplayConfig: {}", r.to_hresult().message()));
+            }
+            paths.truncate(np as usize);
+            modes.truncate(nm as usize);
+            return Ok((paths, modes));
+        }
+        Err("QueryDisplayConfig: the display configuration kept changing".into())
+    }
+}
+
+/// The monitor device path of a target ("\\?\DISPLAY#PSCCDD0#...").
+fn monitor_path(adapter: LUID, id: u32) -> String {
+    let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+            adapterId: adapter,
+            id,
+        },
+        ..Default::default()
+    };
+    if unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } != 0 {
+        return String::new();
+    }
+    from_wide(&name.monitorDevicePath)
+}
+
+/// The GDI name ("\\.\DISPLAY5") of a path's source.
+fn source_gdi_name(adapter: LUID, id: u32) -> Option<String> {
+    let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+            size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+            adapterId: adapter,
+            id,
+        },
+        ..Default::default()
+    };
+    (unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } == 0).then(|| from_wide(&name.viewGdiDeviceName))
+}
+
+fn active(p: &DISPLAYCONFIG_PATH_INFO) -> bool {
+    p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0
+}
+
+fn target_of(p: &DISPLAYCONFIG_PATH_INFO) -> Target {
+    Target { adapter: luid(p.targetInfo.adapterId), id: p.targetInfo.id }
+}
+
+/// The Parsec driver's monitors that are plugged in now.
+fn virtual_targets() -> Vec<Target> {
+    let Ok((paths, _)) = display_config() else { return Vec::new() };
+    let mut out: Vec<Target> = Vec::new();
+    for p in &paths {
+        let t = target_of(p);
+        if p.targetInfo.targetAvailable.as_bool()
+            && !out.contains(&t)
+            && monitor_path(p.targetInfo.adapterId, p.targetInfo.id).to_ascii_uppercase().contains(MONITOR_ID)
+        {
+            out.push(t);
         }
     }
     out
+}
+
+/// Make the target part of the desktop (Windows does not always extend to a new monitor by
+/// itself) and return its GDI name. The other displays keep their paths and modes.
+fn attach(target: Target) -> Result<String, String> {
+    let (paths, modes) = display_config()?;
+    if let Some(p) = paths.iter().find(|p| active(p) && target_of(p) == target) {
+        return source_gdi_name(p.sourceInfo.adapterId, p.sourceInfo.id).ok_or_else(|| "no GDI name for the virtual display".into());
+    }
+    let busy: Vec<((u32, i32), u32)> =
+        paths.iter().filter(|p| active(p)).map(|p| (luid(p.sourceInfo.adapterId), p.sourceInfo.id)).collect();
+    let mut path = *paths
+        .iter()
+        .find(|p| target_of(p) == target && !busy.contains(&(luid(p.sourceInfo.adapterId), p.sourceInfo.id)))
+        .ok_or("no free display source for the virtual display")?;
+    path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+    // Windows picks the modes (SDC_ALLOW_CHANGES); set_mode sets the one we want afterwards
+    path.sourceInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    let mut config: Vec<DISPLAYCONFIG_PATH_INFO> = paths.iter().filter(|p| active(p)).copied().collect();
+    config.push(path);
+    let r = unsafe {
+        SetDisplayConfig(
+            Some(&config),
+            Some(&modes),
+            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE,
+        )
+    };
+    if r != 0 {
+        return Err(format!("could not add the virtual display to the desktop (SetDisplayConfig {r})"));
+    }
+    wait_for(Duration::from_secs(5), || {
+        let (paths, _) = display_config().ok()?;
+        let p = paths.iter().find(|p| active(p) && target_of(p) == target)?;
+        source_gdi_name(p.sourceInfo.adapterId, p.sourceInfo.id)
+    })
+    .ok_or_else(|| "the virtual display did not join the desktop".into())
 }
 
 fn devmode() -> DEVMODEW {
@@ -218,35 +324,67 @@ fn rates(gdi_name: &str, width: u32, height: u32) -> Vec<u32> {
     out
 }
 
+/// The display's current mode (width, height, hz, position), or None while it is not attached
+/// to the desktop.
+fn current_mode(gdi_name: &str) -> Option<(u32, u32, u32, POINTL)> {
+    let name = wide(gdi_name);
+    let mut dm = devmode();
+    unsafe {
+        (EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() && dm.dmPelsWidth != 0)
+            .then_some((dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency, dm.Anonymous1.Anonymous2.dmPosition))
+    }
+}
+
 /// Switch a display to width x height at hz, attached to the desktop (right of the others if it
 /// was not attached yet).
 fn set_mode(gdi_name: &str, width: u32, height: u32, hz: u32) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN};
     let name = wide(gdi_name);
-    unsafe {
-        let mut dm = devmode();
-        let attached = EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool()
-            && dm.dmPelsWidth != 0;
-        if attached && (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency) == (width, height, hz) {
+    let mut last = DISP_CHANGE_SUCCESSFUL;
+    let mut was = None;
+    // a display just plugged in is sometimes refused for a moment
+    for attempt in 0..10 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        was = current_mode(gdi_name);
+        if was.is_some_and(|(w, h, f, _)| (w, h, f) == (width, height, hz)) {
             return Ok(());
         }
-        let mut position = dm.Anonymous1.Anonymous2.dmPosition;
-        if !attached {
-            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN};
-            position = POINTL { x: GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN), y: 0 };
-        }
+        let position = match was {
+            Some((.., position)) => position,
+            None => unsafe { POINTL { x: GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN), y: 0 } },
+        };
         let mut want = devmode();
         want.dmPelsWidth = width;
         want.dmPelsHeight = height;
         want.dmDisplayFrequency = hz;
         want.Anonymous1.Anonymous2.dmPosition = position;
         want.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_POSITION;
-        // not saved: the display goes away with the session anyway
-        let r = ChangeDisplaySettingsExW(PCWSTR(name.as_ptr()), Some(&want), None, CDS_TYPE(0), None);
-        if r != DISP_CHANGE_SUCCESSFUL {
-            return Err(format!("could not set {gdi_name} to {width}x{height} at {hz} Hz (ChangeDisplaySettingsEx {})", r.0));
+        unsafe {
+            // an attached display changes in place; attaching one is refused unless the mode goes
+            // to the registry and is applied for all displays at once
+            last = if was.is_some() {
+                ChangeDisplaySettingsExW(PCWSTR(name.as_ptr()), Some(&want), None, CDS_TYPE(0), None)
+            } else {
+                DISP_CHANGE_FAILED
+            };
+            if last != DISP_CHANGE_SUCCESSFUL {
+                last = ChangeDisplaySettingsExW(PCWSTR(name.as_ptr()), Some(&want), None, CDS_UPDATEREGISTRY | CDS_NORESET, None);
+                if last == DISP_CHANGE_SUCCESSFUL {
+                    last = ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None);
+                }
+            }
+        }
+        if last == DISP_CHANGE_SUCCESSFUL && current_mode(gdi_name).is_some_and(|(w, h, f, _)| (w, h, f) == (width, height, hz)) {
+            return Ok(());
         }
     }
-    Ok(())
+    let state = match was {
+        Some((w, h, f, p)) => format!("it was at {w}x{h} {f} Hz, at {},{}", p.x, p.y),
+        None => "it was not attached to the desktop".into(),
+    };
+    Err(format!("could not set {gdi_name} to {width}x{height} at {hz} Hz (ChangeDisplaySettingsEx {}; {state})", last.0))
 }
 
 /// The DXGI adapter and output index of a GDI display name.
@@ -412,7 +550,7 @@ impl VirtualDisplay {
     pub fn create(width: u32, height: u32, hz: u32) -> Result<VirtualDisplay, String> {
         let device = Arc::new(Device::open()?);
         let driver_version = device.version()?;
-        let before = parsec_displays();
+        let before = virtual_targets();
         let stop = Arc::new(AtomicBool::new(false));
         let pinger = {
             let (device, stop) = (device.clone(), stop.clone());
@@ -437,10 +575,9 @@ impl VirtualDisplay {
         // from here on, Drop unplugs it
         let mut display =
             VirtualDisplay { device, index, stop, pinger: Some(pinger), gdi_name: String::new(), driver_version };
-        display.gdi_name = wait_for(Duration::from_secs(10), || {
-            parsec_displays().into_iter().find(|name| !before.contains(name))
-        })
-        .ok_or("the virtual display did not appear within 10 s")?;
+        let target = wait_for(Duration::from_secs(10), || virtual_targets().into_iter().find(|t| !before.contains(t)))
+            .ok_or("the virtual display did not appear within 10 s")?;
+        display.gdi_name = attach(target)?;
         let offered = rates(&display.gdi_name, width, height);
         if !offered.contains(&hz) {
             return Err(if needs_custom_mode(width, height, hz) {
@@ -495,6 +632,11 @@ impl VirtualCapture {
 
     pub fn gdi_name(&self) -> &str {
         &self.display.gdi_name
+    }
+
+    /// The display's place on the desktop: x, y, width, height.
+    pub fn bounds(&self) -> Option<(i32, i32, u32, u32)> {
+        current_mode(&self.display.gdi_name).map(|(w, h, _, p)| (p.x, p.y, w, h))
     }
 }
 

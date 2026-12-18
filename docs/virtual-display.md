@@ -22,8 +22,10 @@ is removed, and if eyepiece-pc crashes the driver removes it about a second late
 
 - Start the simulator in fullscreen on the virtual display (Windows: Settings > Display shows it as a
   second monitor; Win+Shift+Arrow moves a window there).
-- Let it render at least 100 fps, with V-Sync on the virtual display or a 100 fps cap: each frame
-  the game presents is one frame on the goggles.
+- Let it render at least 100 fps, ideally capped at 100 by the game's or the driver's frame limiter.
+  V-Sync does not cap it: a virtual display is not paced by its refresh rate (a V-Sync window on the
+  100 Hz display presented 240 times a second, the main monitor's rate, in the test below), so
+  eyepiece-pc picks 100 of the frames.
 - Head tracking: `--head-tracking` sends the goggles' orientation to opentrack (FreeTrack / TrackIR games).
 
 ## How it works
@@ -32,11 +34,25 @@ is removed, and if eyepiece-pc crashes the driver removes it about a second late
 device interface (`{00b41627-04c4-429e-a26e-0265cf50c8fa}`): ADD returns a display index, a keep-alive
 UPDATE goes every 100 ms, REMOVE unplugs it. The protocol is documented by
 [nomi-san/parsec-vdd](https://github.com/nomi-san/parsec-vdd) (reverse-engineered against driver 0.45).
-The new display is found by its monitor ID (`PSCCDD0`), set to the mode with `ChangeDisplaySettingsEx`
-(not saved), matched to its DXGI output by GDI name and captured like `--source dxgi`.
+The new display is found by its monitor ID (`PSCCDD0`) among the display paths (`QueryDisplayConfig`).
+Windows does not always extend the desktop to it, so it is added with `SetDisplayConfig`, keeping the
+other displays' paths. It is then set to the mode with `ChangeDisplaySettingsEx` (retried: a display just
+plugged in is sometimes refused for a moment), matched to its DXGI output by GDI name and captured like
+`--source dxgi`.
 
-`cargo run --release -p eyepiece-capture --example virtual-display -- [seconds] [hz]` plugs a display in,
-captures it without the goggles or FFmpeg and prints the frame rate and frame-interval spread;
-`-- --setup [hz]` registers a mode (administrator).
+`cargo run --release -p eyepiece-capture --example virtual-display -- [--animate] [seconds] [hz] [capture fps]`
+plugs a display in, captures it without the goggles or FFmpeg and prints the frame rate and
+frame-interval spread. `--animate` puts a borderless Direct3D window on it that presents every frame
+with V-Sync, as a game in borderless fullscreen does. `-- --setup [hz]` registers a mode (administrator).
 
-Status: built and unit-tested; on hardware see the fork's pull request.
+## Measured
+
+Windows 11, RTX 3090, Parsec VDD 0.45, main monitor 5120x1440 at 240 Hz, `--animate`:
+
+| Virtual display | Capture rate asked | Frames captured | Interval p50 / p95 / max |
+|---|---|---|---|
+| 1920x1080 100 Hz (registered) | 100 fps | 99.6 fps | 8.9 / 12.9 / 13.5 ms |
+| 1920x1080 100 Hz (registered) | unlimited | 163.6 fps | 5.5 / 8.5 / 9.6 ms |
+| 1920x1080 144 Hz (preset) | unlimited | 100.0 fps | 7.6 / 24.7 / 50.5 ms |
+
+The display came up in 0.7–2.1 s, five starts in a row. Not yet run with the goggles (encode, USB, panel).
